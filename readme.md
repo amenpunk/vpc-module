@@ -10,10 +10,14 @@
 - [x] **Reglas dinámicas en Security Group**: Usar la variable `allowed_ports` (`[22, 80, 443]`) que ya tienes en `variables.tf` para crear las 3 reglas de entrada sin repetir bloques de código (usando `for_each` con `toset()` en `aws_vpc_security_group_ingress_rule` o un bloque `dynamic`).
 - [x] **Outputs con expresiones**: Agregar en `outputs.tf` un output `subnet_ids` que devuelva un mapa `{ "nombre_subred" = "subnet-id" }` usando una expresión `for`.
 
-## Lab 3: Data Sources y Locals (~1 hora)
-- [ ] **Data Source de AZs**: Consultar las zonas de disponibilidad activas en la región actual usando `data "aws_availability_zones"`.
-- [ ] **Distribución Multi-AZ**: Asignar dinámicamente una `availability_zone` a cada subred del `for_each`.
-- [ ] **Bloque `locals`**: Crear un bloque `locals` con etiquetas comunes (`Environment = "lab"`, `ManagedBy = "terraform"`, `Project = var.vpc_name`) y combinarlas en todos los recursos con la función `merge()`.
+## Lab 3: Data Sources, Locals y Preparación para EC2 (~1.5 horas)
+- [x] **Data Source de AZs**: Consultar las zonas de disponibilidad activas en la región actual usando `data "aws_availability_zones"`.
+- [x] **Distribución Multi-AZ**: Asignar dinámicamente una `availability_zone` a cada subred del `for_each`.
+- [x] **Bloque `locals`**: Crear un bloque `locals` con etiquetas comunes (`Environment = "lab"`, `ManagedBy = "terraform"`, `Project = var.vpc_name`) y combinarlas en todos los recursos con la función `merge()`.
+- [x] **DNS en la VPC**: Habilitar `enable_dns_support = true` y `enable_dns_hostnames = true` en `aws_vpc.lab_vpc` para que las instancias EC2 públicas reciban nombre DNS y funcionen servicios internos de AWS.
+- [x] **Conectividad para subredes privadas**: Definir la estrategia de salida para `private_route_table` (ej. un VPC Gateway Endpoint gratuito para S3 con `aws_vpc_endpoint`, o un `aws_eip` + `aws_nat_gateway` en `public_a` recordando destruir al finalizar por costo).
+- [x] **Output `vpc_id`**: Agregar en `outputs.tf` el output `vpc_id` (`aws_vpc.lab_vpc.id`) para poder reutilizar la VPC al lanzar recursos externos.
+- [x] **Seguridad por capas (SG privado y SSH)**: Restringir el puerto `22` en el SG público (ej. variable `admin_cidr` con tu IP `/32`) y crear un `aws_security_group` para subredes privadas que acepte tráfico únicamente desde `referenced_security_group_id = aws_security_group.lab_sg.id`.
 
 ## Lab 4: Remote State y Manipulación de Estado (~1 hora)
 - [ ] **Backend S3**: Ejecutar `bucket.sh` (si no existe el bucket) y configurar el bloque `backend "s3"` dentro de `terraform {}` en `provider.tf`.

@@ -28,5 +28,18 @@ variable "vpc_cidr_blocks" {
 variable "allowed_ports" {
   type        = list(string)
   default     = ["22", "80", "443"]
-  description = "List of allowed ports for security group."
+  description = "List of allowed ports for public security group."
+}
+
+variable "allowed_ports_private" {
+  type        = list(string)
+  default     = ["22", "3306"]
+  description = "List of allowed ports for private security group."
+
+}
+
+variable "admin_cidr" {
+  type        = string
+  default     = "192.168.1.10/32"
+  description = "CIDR block for admin access. Leave empty to allow all."
 }

@@ -1,8 +1,21 @@
-resource "aws_vpc" "lab_vpc" {
-  cidr_block = var.vpc_cidr
-  tags = {
-    Name = var.vpc_name
+locals {
+  common_tags = {
+    Environment = "Lab"
+    ManagedBy   = "terraform"
+    project     = var.vpc_name
   }
+}
+
+
+resource "aws_vpc" "lab_vpc" {
+  cidr_block           = var.vpc_cidr
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+  tags = merge(local.common_tags, {
+
+    Name = var.vpc_name
+    }
+  )
 }
 
 data "aws_availability_zones" "available" {
@@ -15,31 +28,64 @@ resource "aws_subnet" "lab_subnets" {
   cidr_block              = each.value
   availability_zone       = endswith(each.key, "_a") ? data.aws_availability_zones.available.names[0] : data.aws_availability_zones.available.names[1]
   map_public_ip_on_launch = startswith(each.key, "public")
-  tags = {
+  tags = merge(local.common_tags, {
     Name = "${var.vpc_name}-${each.key}"
-  }
+    }
+  )
 }
 
-resource "aws_security_group" "lab_sg" {
-  name        = "${var.vpc_name}-sg"
-  description = "Security group for ${var.vpc_name}"
+resource "aws_security_group" "public_lab_sg" {
+  name        = "${var.vpc_name}-public-sg"
+  description = "Security group for public ${var.vpc_name}"
   vpc_id      = aws_vpc.lab_vpc.id
-  tags = {
-    Name = "${var.vpc_name}-sg"
-  }
+  tags = merge(local.common_tags, {
+    Name = "public-${var.vpc_name}-sg"
+  })
+}
+
+resource "aws_security_group" "private_lab_sg" {
+  name        = "${var.vpc_name}-private-sg"
+  description = "Security group for private ${var.vpc_name}"
+  vpc_id      = aws_vpc.lab_vpc.id
+  tags = merge(local.common_tags, {
+    Name = "private-${var.vpc_name}-sg"
+  })
 }
 
 resource "aws_vpc_security_group_ingress_rule" "allowed_ports" {
   for_each          = toset(var.allowed_ports)
-  security_group_id = aws_security_group.lab_sg.id
-  cidr_ipv4         = aws_vpc.lab_vpc.cidr_block
+  security_group_id = aws_security_group.public_lab_sg.id
+  cidr_ipv4         = each.value == "22" ? var.admin_cidr : "0.0.0.0/0"
   from_port         = each.value
   ip_protocol       = "tcp"
   to_port           = each.value
+  description       = "puerto ${each.key}"
+  tags = merge(local.common_tags, {
+    Name = "puerto-${each.key}"
+  })
+}
+
+resource "aws_vpc_security_group_ingress_rule" "allowed_ports_private" {
+  for_each                     = toset(var.allowed_ports_private)
+  security_group_id            = aws_security_group.private_lab_sg.id
+  from_port                    = each.value
+  referenced_security_group_id = aws_security_group.public_lab_sg.id
+  ip_protocol                  = "tcp"
+  to_port                      = each.value
+  description                  = "puerto ${each.key}"
+  tags = merge(local.common_tags, {
+    Name = "puerto-${each.key}"
+  })
+}
+
+resource "aws_vpc_security_group_egress_rule" "allow_all_traffic_ipv4_private" {
+  security_group_id = aws_security_group.private_lab_sg.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "-1"
 }
 
 resource "aws_vpc_security_group_egress_rule" "allow_all_traffic_ipv4" {
-  security_group_id = aws_security_group.lab_sg.id
+  security_group_id = aws_security_group.public_lab_sg.id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "-1"
 }
@@ -68,16 +114,16 @@ resource "aws_network_acl" "lab_acls" {
     to_port    = 0
   }
 
-  tags = {
+  tags = merge(local.common_tags, {
     Name = "${var.vpc_name}-acls"
-  }
+  })
 }
 
 resource "aws_internet_gateway" "lab_igw" {
   vpc_id = aws_vpc.lab_vpc.id
-  tags = {
+  tags = merge(local.common_tags, {
     Name = "${var.vpc_name}-igw"
-  }
+  })
 }
 
 resource "aws_route_table" "public_route_table" {
@@ -86,16 +132,20 @@ resource "aws_route_table" "public_route_table" {
     cidr_block = "0.0.0.0/0"
     gateway_id = aws_internet_gateway.lab_igw.id
   }
-  tags = {
+  tags = merge(local.common_tags, {
     Name = "${var.vpc_name}-public-rt"
-  }
+  })
 }
 
 resource "aws_route_table" "private_route_table" {
   vpc_id = aws_vpc.lab_vpc.id
-  tags = {
-    Name = "${var.vpc_name}-private-rt"
+  route {
+    cidr_block     = "0.0.0.0/0"
+    nat_gateway_id = aws_nat_gateway.lab_nat.id
   }
+  tags = merge(local.common_tags, {
+    Name = "${var.vpc_name}-private-rt"
+  })
 }
 
 resource "aws_route_table_association" "lab_table_assoc" {
@@ -104,3 +154,21 @@ resource "aws_route_table_association" "lab_table_assoc" {
   route_table_id = startswith(each.key, "public") ? aws_route_table.public_route_table.id : aws_route_table.private_route_table.id
 }
 
+
+resource "aws_eip" "nat_eip" {
+  domain = "vpc"
+  tags = merge(local.common_tags, {
+    Name = "${var.vpc_name}-nat-eip"
+  })
+}
+
+resource "aws_nat_gateway" "lab_nat" {
+  allocation_id = aws_eip.nat_eip.id
+  subnet_id     = aws_subnet.lab_subnets["public_a"].id
+
+  tags = merge(local.common_tags, {
+    Name = "${var.vpc_name}-nat"
+  })
+
+  depends_on = [aws_internet_gateway.lab_igw]
+}
