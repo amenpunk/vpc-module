@@ -3,12 +3,11 @@ output "lab_vpc_arn" {
   description = "The ARN of the VPC."
 }
 
-output "acl_id" {
-  value       = aws_network_acl.lab_acls.id
-  description = "acl id of the VPC."
-}
-
 output "lab_security_group_id" {
   value       = aws_security_group.lab_sg.id
   description = "The ID of the security group."
+}
+
+output "subnet_ids" {
+  value = { for k, subnet in aws_subnet.lab_subnets : k => subnet.id }
 }

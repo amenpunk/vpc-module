@@ -22,5 +22,11 @@ variable "vpc_cidr_blocks" {
     "private_a" = "10.0.3.0/27"
     "private_b" = "10.0.4.0/27"
   }
-  description = "The name of the VPC to create."
+  description = "Map of subnet names to their CIDR blocks."
+}
+
+variable "allowed_ports" {
+  type        = list(string)
+  default     = ["22", "80", "443"]
+  description = "List of allowed ports for security group."
 }
