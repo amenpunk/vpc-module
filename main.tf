@@ -55,7 +55,7 @@ resource "aws_security_group" "private_lab_sg" {
 resource "aws_vpc_security_group_ingress_rule" "allowed_ports" {
   for_each          = toset(var.allowed_ports)
   security_group_id = aws_security_group.public_lab_sg.id
-  cidr_ipv4         = each.value == "22" ? var.admin_cidr : "0.0.0.0/0"
+  cidr_ipv4         = var.admin_cidr
   from_port         = each.value
   ip_protocol       = "tcp"
   to_port           = each.value
