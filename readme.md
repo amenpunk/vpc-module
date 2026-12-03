@@ -1,33 +1,137 @@
+# Módulo Terraform — AWS VPC Multi-AZ
 
-# Siguientes Pasos (Ruta Terraform Associate)
+Módulo reutilizable de Terraform para aprovisionar una red **AWS VPC** distribuida en 2 Zonas de Disponibilidad (2 subredes públicas y 2 privadas), con Internet Gateway, tablas de enrutamiento separadas, Security Groups encadenados por capa (público/privado) y **NAT Gateway opcional** para control de costos en entornos de laboratorio o desarrollo.
 
-> Mismas reglas: **sin IA**, usando únicamente la documentación oficial de Terraform/AWS Provider, validando con `terraform fmt` y `terraform validate`.
+---
 
-## Lab 2: Completar Red, Expresiones y `for_each` Avanzado (~1 hora)
-- [x] **Públicas vs Privadas**: Hacer que `aws_subnet.lab_subnets` active `map_public_ip_on_launch = true` **únicamente** en las subredes públicas usando una función nativa de Terraform (ej. `startswith`) evaluando `each.key`.
-- [x] **Tablas de rutas individuales**: Crear 4 Route Tables (una por cada subred) usando `for_each` y asociar cada una a su subred correspondiente mediante `aws_route_table_association`.
-- [x] **Asociar la NACL**: Hacer que `aws_network_acl.lab_acls` se asocie a las 4 subredes creadas usando una expresión `for` o `values(...)[*].id` en el argumento `subnet_ids`.
-- [x] **Reglas dinámicas en Security Group**: Usar la variable `allowed_ports` (`[22, 80, 443]`) que ya tienes en `variables.tf` para crear las 3 reglas de entrada sin repetir bloques de código (usando `for_each` con `toset()` en `aws_vpc_security_group_ingress_rule` o un bloque `dynamic`).
-- [x] **Outputs con expresiones**: Agregar en `outputs.tf` un output `subnet_ids` que devuelva un mapa `{ "nombre_subred" = "subnet-id" }` usando una expresión `for`.
+## Arquitectura
 
-## Lab 3: Data Sources, Locals y Preparación para EC2 (~1.5 horas)
-- [x] **Data Source de AZs**: Consultar las zonas de disponibilidad activas en la región actual usando `data "aws_availability_zones"`.
-- [x] **Distribución Multi-AZ**: Asignar dinámicamente una `availability_zone` a cada subred del `for_each`.
-- [x] **Bloque `locals`**: Crear un bloque `locals` con etiquetas comunes (`Environment = "lab"`, `ManagedBy = "terraform"`, `Project = var.vpc_name`) y combinarlas en todos los recursos con la función `merge()`.
-- [x] **DNS en la VPC**: Habilitar `enable_dns_support = true` y `enable_dns_hostnames = true` en `aws_vpc.lab_vpc` para que las instancias EC2 públicas reciban nombre DNS y funcionen servicios internos de AWS.
-- [x] **Conectividad para subredes privadas**: Definir la estrategia de salida para `private_route_table` (ej. un VPC Gateway Endpoint gratuito para S3 con `aws_vpc_endpoint`, o un `aws_eip` + `aws_nat_gateway` en `public_a` recordando destruir al finalizar por costo).
-- [x] **Output `vpc_id`**: Agregar en `outputs.tf` el output `vpc_id` (`aws_vpc.lab_vpc.id`) para poder reutilizar la VPC al lanzar recursos externos.
-- [x] **Seguridad por capas (SG privado y SSH)**: Restringir el puerto `22` en el SG público (ej. variable `admin_cidr` con tu IP `/32`) y crear un `aws_security_group` para subredes privadas que acepte tráfico únicamente desde `referenced_security_group_id = aws_security_group.lab_sg.id`.
+```text
+                                   ( INTERNET )
+                                        │
+                      [ TCP 22, 80, 443 desde var.admin_cidr ]
+                                        │
+                                        ▼
+                            ┌───────────────────────┐
+                            │   Internet Gateway    │
+                            │    (<vpc_name>-igw)   │
+                            └───────────┬───────────┘
+  ┌─────────────────────────────────────┼─────────────────────────────────────┐
+  │ VPC: var.vpc_name (10.0.0.0/21)     │                                     │
+  │ DNS Support & Hostnames: true       │  Multi-AZ: data.aws_availability    │
+  │ enable_nat_gateway: false (default) │  Costo base (sin NAT): $0.00 / hora │
+  │                                     ▼                                     │
+  │                    ┌─────────────────────────────────┐                    │
+  │                    │       public_route_table        │                    │
+  │                    │   10.0.0.0/21 ──► local         │                    │
+  │                    │   0.0.0.0/0   ──► lab_igw       │                    │
+  │                    └────────┬───────────────┬────────┘                    │
+  │                             │               │                             │
+  │       ┌─────────────────────▼────┐     ┌────▼─────────────────────┐       │
+  │       │   AZ 1 (names[0])        │     │   AZ 2 (names[1])        │       │
+  │       │ ┌──────────────────────┐ │     │ ┌──────────────────────┐ │       │
+  │       │ │      public_a        │ │     │ │      public_b        │ │       │
+  │       │ │    10.0.1.0/27       │ │     │ │    10.0.2.0/27       │ │       │
+  │       │ │  IP Publica: SI      │ │     │ │  IP Publica: SI      │ │       │
+  │       │ │  NACL: lab_acls      │ │     │ │  NACL: lab_acls      │ │       │
+  │       │ │  SG: public_lab_sg   │ │     │ │  SG: public_lab_sg   │ │       │
+  │       │ └──────────┬───────────┘ │     │ └──────────┬───────────┘ │       │
+  │       │            │ TCP 22,3306 │     │            │ TCP 22,3306 │       │
+  │       │            ▼             │     │            ▼             │       │
+  │       │ ┌──────────────────────┐ │     │ ┌──────────────────────┐ │       │
+  │       │ │      private_a       │ │     │ │      private_b       │ │       │
+  │       │ │    10.0.3.0/27       │ │     │ │    10.0.4.0/27       │ │       │
+  │       │ │  IP Publica: NO      │ │     │ │  IP Publica: NO      │ │       │
+  │       │ │  NACL: default VPC   │ │     │ │  NACL: default VPC   │ │       │
+  │       │ │  SG: private_lab_sg  │ │     │ │  SG: private_lab_sg  │ │       │
+  │       │ └──────────▲───────────┘ │     │ └──────────▲───────────┘ │       │
+  │       └────────────┼─────────────┘     └────────────┼─────────────┘       │
+  │                    └────────┬───────────────┬───────┘                     │
+  │                             │               │                             │
+  │                    ┌────────┴───────────────┴────────┐                    │
+  │                    │      private_route_table        │                    │
+  │                    │   10.0.0.0/21 ──► local         │                    │
+  │                    │   0.0.0.0/0   ──► NAT (opcional)│                    │
+  │                    └─────────────────────────────────┘                    │
+  └───────────────────────────────────────────────────────────────────────────┘
+```
 
-## Lab 4: Remote State y Manipulación de Estado (~1 hora)
-- [ ] **Backend S3**: Ejecutar `bucket.sh` (si no existe el bucket) y configurar el bloque `backend "s3"` dentro de `terraform {}` en `provider.tf`.
-- [ ] **Migración de estado**: Migrar tu `terraform.tfstate` local hacia S3 usando el comando correspondiente de `terraform init` y verificar que el estado local quede vacío.
-- [ ] **Práctica de CLI State**:
-  - Listar todos los recursos del estado con `terraform state list`.
-  - Mostrar los atributos de una subred específica con `terraform state show`.
-  - Renombrar `aws_vpc.lab_vpc` a `aws_vpc.main` en el código y usar `terraform state mv` (o un bloque `moved {}`) para que `terraform plan` muestre **0 cambios** (sin destruir ni recrear la VPC).
+> **Modo con NAT Gateway (`enable_nat_gateway = true`):** Se aprovisionan automáticamente una Elastic IP (`aws_eip`), un NAT Gateway (`aws_nat_gateway`) en `public_a` y la ruta `0.0.0.0/0` en `private_route_table` para dar salida a internet a las subredes privadas.
 
-## Lab 5: Modularización (~1 hora)
-- [ ] **Crear módulo local**: Mover la lógica de la VPC a `./modules/vpc/` (`main.tf`, `variables.tf`, `outputs.tf`).
-- [ ] **Consumir el módulo**: Desde el `main.tf` raíz, invocar `module "vpc_dev"` pasando las variables necesarias y exponer los outputs del módulo hijo en el `outputs.tf` raíz.
+---
 
+## Requisitos
+
+| Nombre | Versión |
+| :--- | :--- |
+| Terraform | `>= 1.5.0` |
+| Provider `hashicorp/aws` | `~> 5.0` |
+
+---
+
+## Ejemplo de uso
+
+```hcl
+provider "aws" {
+  region = "us-east-1"
+}
+
+module "vpc" {
+  source = "git::https://github.com/<usuario>/<repo-vpc>.git?ref=v1.0.0"
+
+  vpc_name           = "app-lab-vpc"
+  admin_cidr         = "203.0.113.10/32"
+  enable_nat_gateway = false
+}
+
+resource "aws_instance" "public_ec2" {
+  ami                    = "ami-0c02fb55956c7d316"
+  instance_type          = "t3.micro"
+  subnet_id              = module.vpc.public_subnet[0]
+  vpc_security_group_ids = [module.vpc.public_sg]
+}
+
+resource "aws_instance" "private_ec2" {
+  ami                    = "ami-0c02fb55956c7d316"
+  instance_type          = "t3.micro"
+  subnet_id              = module.vpc.private_subnet[0]
+  vpc_security_group_ids = [module.vpc.private_sg]
+}
+```
+
+---
+
+## Inputs (Variables)
+
+| Variable | Tipo | Default | Descripción |
+| :--- | :--- | :--- | :--- |
+| `vpc_name` | `string` | `"lab-terra-vpc"` | Nombre base para la VPC y prefijo de recursos asociados. |
+| `vpc_cidr` | `string` | `"10.0.0.0/21"` | Bloque CIDR principal de la VPC. |
+| `vpc_cidr_blocks` | `map(string)` | `public_a/b`, `private_a/b` (`/27`) | Mapa de subredes (`public_*` activa IP pública automática; `*_a` y `*_b` distribuyen en 2 AZs). |
+| `allowed_ports` | `list(string)` | `["22", "80", "443"]` | Puertos TCP permitidos de entrada en `public_lab_sg` desde `admin_cidr`. |
+| `allowed_ports_private` | `list(string)` | `["22", "3306"]` | Puertos TCP permitidos en `private_lab_sg` provenientes únicamente de `public_lab_sg`. |
+| `admin_cidr` | `string` | `"192.168.1.10/32"` | CIDR IPv4 autorizado para acceder al Security Group público (recomendado pasar tu IP `/32`). |
+| `enable_nat_gateway` | `bool` | `false` | Si es `true`, crea EIP + NAT Gateway en `public_a` y ruta `0.0.0.0/0` en la tabla privada. |
+
+---
+
+## Outputs
+
+| Output | Tipo | Descripción |
+| :--- | :--- | :--- |
+| `vpc_id` | `string` | ID de la VPC creada. |
+| `vpc_arn` | `string` | ARN de la VPC creada. |
+| `public_sg` | `string` | ID del Security Group para recursos en subredes públicas. |
+| `private_sg` | `string` | ID del Security Group para recursos en subredes privadas. |
+| `public_subnet` | `list(string)` | Lista de IDs de las subredes públicas. |
+| `private_subnet` | `list(string)` | Lista de IDs de las subredes privadas. |
+
+---
+
+## Consideraciones importantes
+
+* **Costos en AWS:** Con `enable_nat_gateway = false`, todos los recursos de red del módulo tienen costo **$0.00 USD/hora** (recuerda que lanzar instancias EC2 en subredes públicas asignará una IPv4 pública con cargo de ~$0.005/h mientras la instancia exista). Activar `enable_nat_gateway = true` genera un costo aproximado de **~$0.05 USD/hora** (NAT Gateway + Elastic IP).
+* **Seguridad por defecto:**
+  * `public_lab_sg` restringe todos los puertos de `allowed_ports` exclusivamente al bloque `admin_cidr`.
+  * `private_lab_sg` no acepta tráfico directo desde internet; únicamente permite conexiones originadas desde recursos que tengan asignado `public_lab_sg` (ej. acceso SSH por *bastion host* o conexión a base de datos).
+* **Convención de nombres en `vpc_cidr_blocks`:** El módulo usa los prefijos `"public"` / `"private"` y los sufijos `"_a"` / `"_b"` en las llaves del mapa para asignar automáticamente IPs públicas, tablas de rutas y Zonas de Disponibilidad. Si personalizas `vpc_cidr_blocks` con `enable_nat_gateway = true`, conserva la llave `"public_a"`.

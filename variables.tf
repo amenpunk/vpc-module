@@ -1,15 +1,3 @@
-variable "env" {
-  type        = string
-  default     = "dev"
-  description = "The environment name (e.g., dev, staging, prod)."
-}
-
-variable "aws_region" {
-  type        = string
-  default     = "us-east-1"
-  description = "The AWS region to deploy resources in."
-}
-
 variable "vpc_name" {
   type        = string
   default     = "lab-terra-vpc"
@@ -48,4 +36,10 @@ variable "admin_cidr" {
   type        = string
   default     = "192.168.1.10/32"
   description = "CIDR block for admin access. Leave empty to allow all."
+}
+
+variable "enable_nat_gateway" {
+  type        = bool
+  default     = false
+  description = "Create NAT Gateway and EIP for private subnets."
 }
