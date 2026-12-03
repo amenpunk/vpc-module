@@ -1,3 +1,9 @@
+variable "env" {
+  type        = string
+  default     = "dev"
+  description = "The environment name (e.g., dev, staging, prod)."
+}
+
 variable "aws_region" {
   type        = string
   default     = "us-east-1"

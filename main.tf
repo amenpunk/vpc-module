@@ -1,4 +1,5 @@
 locals {
+  env = terraform.workspace == "local" ? "local" : "cloud"
   common_tags = {
     Environment = "Lab"
     ManagedBy   = "terraform"
@@ -139,13 +140,16 @@ resource "aws_route_table" "public_route_table" {
 
 resource "aws_route_table" "private_route_table" {
   vpc_id = aws_vpc.lab_vpc.id
-  route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.lab_nat.id
-  }
   tags = merge(local.common_tags, {
     Name = "${var.vpc_name}-private-rt"
   })
+}
+
+resource "aws_route" "private_nat_route" {
+  count                  = local.env == "local" ? 1 : 0
+  route_table_id         = aws_route_table.private_route_table.id
+  destination_cidr_block = "0.0.0.0/0"
+  nat_gateway_id         = aws_nat_gateway.lab_nat[0].id
 }
 
 resource "aws_route_table_association" "lab_table_assoc" {
@@ -156,6 +160,7 @@ resource "aws_route_table_association" "lab_table_assoc" {
 
 
 resource "aws_eip" "nat_eip" {
+  count  = local.env == "local" ? 1 : 0
   domain = "vpc"
   tags = merge(local.common_tags, {
     Name = "${var.vpc_name}-nat-eip"
@@ -163,7 +168,8 @@ resource "aws_eip" "nat_eip" {
 }
 
 resource "aws_nat_gateway" "lab_nat" {
-  allocation_id = aws_eip.nat_eip.id
+  count         = local.env == "local" ? 1 : 0
+  allocation_id = aws_eip.nat_eip[0].id
   subnet_id     = aws_subnet.lab_subnets["public_a"].id
 
   tags = merge(local.common_tags, {
